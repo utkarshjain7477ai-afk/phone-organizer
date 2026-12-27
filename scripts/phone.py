@@ -423,7 +423,13 @@ def cmd_candidates(a, P):
     if st.exists():        # photos the person removed in the gallery's Duplicates view
         with open(P.rep / "organized-index.csv", encoding="utf-8-sig", newline="") as f:
             source = {row[0]: row[1].replace("/", "\\") for row in list(csv.reader(f))[1:]}
-        gone = {source.get(rel) for rel in json.loads(st.read_text(encoding="utf-8"))["removed"].values()}
+        off = json.loads(st.read_text(encoding="utf-8"))["removed"]
+        shown = {m["id"]: source.get(m["p"]) for m in json.loads((P.dest / "Gallery" / "media.json").read_text(encoding="utf-8"))}
+        here, gone = {f["local"] for f in files}, set()
+        for s in json.loads((P.dest / "Gallery" / "similar.json").read_text(encoding="utf-8")):
+            # Only when a photo from the same set stays on the phone, so it never loses its last copy.
+            if any(i not in off and shown.get(i) in here for i in s["ids"]):
+                gone |= {shown[i] for i in s["ids"] if i in off and shown.get(i)}
         c += [{**f, "kind": "removed", "keep": None} for f in files if f["local"] in gone]
     c += [{**d, "kind": "whatsapp"} for d in dups if d["size"] >= MB and "whatsapp" in d["path"].lower()]
     verified(P, c)
@@ -576,7 +582,7 @@ def cmd_gallery(a, P):
     if not P.org.exists():
         sys.exit("Run organize first.")
     g.mkdir(exist_ok=True)
-    for n in ("build_index.py", "similar.py", "server.py", "index.html"):
+    for n in ("build_index.py", "similar.py", "people.py", "server.py", "index.html"):
         shutil.copyfile(here / n, g / n)
     subprocess.run([sys.executable, str(g / "build_index.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     subprocess.run([sys.executable, str(g / "similar.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})

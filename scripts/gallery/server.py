@@ -25,6 +25,51 @@ def save(s):
     os.replace(tmp, STATE)
 
 
+PEOPLE = HERE / "people" / "people.json"
+
+
+def people():
+    try:
+        return json.loads(PEOPLE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"people": [], "loose": []}
+
+
+def edit_people(d):
+    """Name, merge, hide or correct a group of faces. Returns the updated list."""
+    with LOCK:
+        s = people()
+        by = {p["id"]: p for p in s["people"]}
+        p, op = by.get(d.get("id")), d.get("op")
+        if op == "show":
+            for x in s["people"]:
+                x.pop("hidden", None)
+        elif not p:
+            return None
+        elif op == "name":
+            p["name"] = str(d.get("name", "")).strip()[:60]
+        elif op == "hide":
+            p["hidden"] = True
+        elif op == "merge" and d.get("into") in by and d["into"] != p["id"]:
+            q = by[d["into"]]
+            q["faces"] += p["faces"]
+            q["edited"], q["name"] = True, q.get("name") or p.get("name", "")
+            s["people"].remove(p)
+        elif op == "not" and isinstance(d.get("photo"), str):
+            out = [f for f in p["faces"] if f[:14] == d["photo"]]
+            p["faces"] = [f for f in p["faces"] if f not in out]
+            p["edited"] = True
+            s["loose"] += out
+            if not p["faces"]:
+                s["people"].remove(p)
+        else:
+            return None
+        tmp = PEOPLE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, PEOPLE)
+        return s
+
+
 def move(ids, back):
     """Moves photos between Organized and Removed. Nothing is ever deleted here."""
     done = []
@@ -117,6 +162,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_path(HERE / "similar.json", False)
         if p in ("/state.json", "/similar.json"):
             return self.reply(state() if p == "/state.json" else [])
+        if p == "/people.json":
+            return self.reply(people())
+        if m := re.fullmatch(r"/f/([0-9a-f]{14}\d{2,3})", p):
+            return self.send_path(HERE / "people" / "faces" / f"{m[1]}.webp", True)
         m = re.fullmatch(r"/([tm])/([0-9a-f]{14})", p)
         if not m or m[2] not in ITEMS:
             return self.empty(404)
@@ -146,6 +195,12 @@ class Handler(BaseHTTPRequestHandler):
         if m and m[1] in ITEMS:
             os.startfile(ROOT / ITEMS[m[1]])
             return self.empty(204)
+        if self.path == "/people":
+            try:
+                s = edit_people(json.loads(raw))
+            except (ValueError, AttributeError):
+                s = None
+            return self.reply(s) if s else self.empty(400)
         try:
             ids = [i for i in json.loads(raw)["ids"] if isinstance(i, str)]
         except (ValueError, KeyError, TypeError):

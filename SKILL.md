@@ -52,6 +52,8 @@ The last line, `RESULT`, is the truth. A few missing cache files are normal. Mis
 
 The gallery's **Duplicates** view shows resized copies and near-identical shots side by side. Removing one there moves it to the `Removed` folder on the PC, where it can be put back. It does not touch the phone. Matches are suggestions: two forms or two poses can look alike, so the person decides.
 
+**People (optional).** The gallery can group photos by person. It needs three free downloads, about 85 MB: `opencv-python-headless` from PyPI (46 MB) and two face models from OpenCV's GitHub (39 MB). Say what they are and ask before downloading. Then run `python -m pip install opencv-python-headless`, `python "DEST\Gallery\people.py" --download` and `python "DEST\Gallery\people.py"`. A few thousand photos take several minutes, so run it in the background. Then restart the gallery server and refresh the page. In the **People** view the person names each group, joins groups by giving them the same name, hides ones they do not want, and opens a photo to take it out of a group. Run `people.py` again after adding photos; names and fixes are kept. All matching happens on this PC. Deleting `DEST\Gallery\people` forgets every face and name. Do not guess who anyone is.
+
 **6. Offer the cleanup.** `python scripts/phone.py candidates --dest "DEST"`. Show a short table with files, size and consequence:
 
 - `whatsapp`: the same file is elsewhere on the phone, but it may stop opening inside its chat
