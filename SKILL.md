@@ -50,16 +50,23 @@ The last line, `RESULT`, is the truth. A few missing cache files are normal. Mis
 
 **5. Gallery.** `python scripts/phone.py gallery --dest "DEST"`. It adds a **Photo gallery** shortcut to the Desktop. The gallery is served to this PC only. Start it with `python "DEST\Gallery\server.py" --no-browser` in the background and check that http://localhost:8717/ loads before saying it works.
 
+The gallery's **Duplicates** view shows resized copies and near-identical shots side by side. Removing one there moves it to the `Removed` folder on the PC, where it can be put back. It does not touch the phone. Matches are suggestions: two forms or two poses can look alike, so the person decides.
+
 **6. Offer the cleanup.** `python scripts/phone.py candidates --dest "DEST"`. Show a short table with files, size and consequence:
 
 - `whatsapp`: the same file is elsewhere on the phone, but it may stop opening inside its chat
 - `trash`: can no longer be restored on the phone
 - `installers`: installed apps are not affected
+- `removed`: photos the person removed in the gallery's Duplicates view
 
 Then ask one question that names the groups, the total count and the size. After a clear yes:
 `python scripts/phone.py delete --dest "DEST" --groups trash,installers --expect COUNT`
 
 Large videos and call recordings are the person's decision. Say that once they are deleted from the phone, the PC may hold the only copy, and recommend a second backup first.
+
+**Sort the phone itself (optional).** The steps so far leave the phone looking the same, so offer this. `python scripts/phone.py tidy --dest "DEST"` prints a plan; add `--apply` to move files into albums such as Photos 2023, Videos 2024, Big videos and Duplicates to check, and calls into monthly folders. Media from the last 90 days stays in Camera (`--before` changes that). Nothing is deleted, and `--undo --apply` puts everything back. Moved call recordings may no longer play from the call history. Ask before applying.
+
+**Clear older media (optional).** `python scripts/phone.py clear --dest "DEST" --before 2026-01-01` lists older videos, photos, recordings, screenshots and saved Instagram posts whose content matches the backup. `--folder "DCIM/Duplicates to check"` adds a whole folder. Then get approval and use `delete` with the groups it printed. `clear` and `candidates` replace each other's list, so delete from the list you last showed.
 
 **7. Review apps.** `python scripts/phone.py apps`. Suggest apps with no recorded use for about five months, biggest first, by their normal names. Mention that anything stored only inside an app goes with it, and that uninstalling does not cancel a subscription. Then `python scripts/phone.py uninstall PACKAGE...` for the ones they name.
 

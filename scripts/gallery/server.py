@@ -8,7 +8,47 @@ ROOT = HERE.parent / "Organized"
 PORT = 8717
 URL = f"http://localhost:{PORT}/"
 ITEMS = {m["id"]: m["p"] for m in json.loads((HERE / "media.json").read_text(encoding="utf-8"))}
+GONE, STATE, LOCK = HERE.parent / "Removed", HERE / "state.json", threading.Lock()
 mimetypes.add_type("image/webp", ".webp")
+
+
+def state():
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"removed": {}, "kept": []}
+
+
+def save(s):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, STATE)
+
+
+def move(ids, back):
+    """Moves photos between Organized and Removed. Nothing is ever deleted here."""
+    done = []
+    with LOCK:
+        s = state()
+        for i in ids:
+            rel = s["removed"].get(i) if back else ITEMS.get(i)
+            if not rel or (i in s["removed"]) != back:
+                continue
+            src, dst = (GONE / rel, ROOT / rel) if back else (ROOT / rel, GONE / rel)
+            try:
+                if dst.exists():
+                    continue
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                os.rename(src, dst)
+            except OSError:
+                continue
+            if back:
+                del s["removed"][i]
+            else:
+                s["removed"][i] = rel
+            done.append(i)
+        save(s)
+    return done
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -73,6 +113,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_path(HERE / "index.html", False)
         if p == "/media.json":
             return self.send_path(HERE / "media.json", False)
+        if p == "/similar.json" and (HERE / "similar.json").exists():
+            return self.send_path(HERE / "similar.json", False)
+        if p in ("/state.json", "/similar.json"):
+            return self.reply(state() if p == "/state.json" else [])
         m = re.fullmatch(r"/([tm])/([0-9a-f]{14})", p)
         if not m or m[2] not in ITEMS:
             return self.empty(404)
@@ -82,13 +126,39 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def reply(self, data):
+        b = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
     def do_POST(self):
         # The custom header stops other websites from triggering this.
-        m = re.fullmatch(r"/open/([0-9a-f]{14})", self.path)
-        if not self.local() or self.headers.get("X-Gallery") != "1" or not m or m[1] not in ITEMS:
+        size = int(self.headers.get("Content-Length") or 0)
+        if not self.local() or self.headers.get("X-Gallery") != "1" or size > 2_000_000:
+            self.close_connection = True
             return self.empty(403)
-        os.startfile(ROOT / ITEMS[m[1]])
-        self.empty(204)
+        raw = self.rfile.read(size)
+        m = re.fullmatch(r"/open/([0-9a-f]{14})", self.path)
+        if m and m[1] in ITEMS:
+            os.startfile(ROOT / ITEMS[m[1]])
+            return self.empty(204)
+        try:
+            ids = [i for i in json.loads(raw)["ids"] if isinstance(i, str)]
+        except (ValueError, KeyError, TypeError):
+            return self.empty(400)
+        if self.path in ("/remove", "/restore"):
+            return self.reply({"ids": move(ids, self.path == "/restore")})
+        if self.path == "/keep":
+            with LOCK:
+                s = state()
+                s["kept"].append(" ".join(ids))
+                save(s)
+            return self.reply({"ids": ids})
+        self.empty(404)
 
 
 def running():

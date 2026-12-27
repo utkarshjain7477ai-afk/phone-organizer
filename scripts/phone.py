@@ -137,12 +137,31 @@ def sha(p):
 
 def phone_hashes(paths):
     found = {}
-    for i in range(0, len(paths), 300):
-        for line in script("\n".join(f"sha256sum {q(p)} 2>/dev/null" for p in paths[i:i + 300]) + "\n"):
-            m = re.match(r"\\?([0-9a-f]{64})\s+\*?(.+)$", line)
-            if m and m[2].startswith(SD + "/"):
-                found[m[2][len(SD) + 1:]] = m[1]
+    def part(some):
+        return script("\n".join(f"sha256sum {q(p)} 2>/dev/null" for p in some) + "\n")
+    with ThreadPoolExecutor(4) as ex:
+        for lines in ex.map(part, [paths[i:i + 25] for i in range(0, len(paths), 25)]):
+            for line in lines:
+                m = re.match(r"\\?([0-9a-f]{64})\s+\*?(.+)$", line)
+                if m and m[2].startswith(SD + "/"):
+                    found[m[2][len(SD) + 1:]] = m[1]
     return found
+
+
+def verified(P, c):
+    """Only files whose content on the phone and in the backup is the same right now."""
+    print(f"Comparing {len(c):,} files on the phone with the backup, by content...")
+    with ThreadPoolExecutor(1) as side, ThreadPoolExecutor(4) as ex:
+        phone = side.submit(phone_hashes, sorted({i["path"] for i in c} | {i["keep"] for i in c if i["keep"]}))
+        for i, h in zip(c, ex.map(lambda i: sha(P.orig / i["local"]) if size_of(P.orig / i["local"]) == i["size"] else None, c)):
+            i["sha"] = h
+        ph = phone.result()
+    good = [i for i in c if i["sha"] and ph.get(i["path"]) == i["sha"] and (not i["keep"] or ph.get(i["keep"]) == i["sha"])]
+    save(P.cand, good)
+    write_csv(P.rep / "cleanup-candidates.csv", [(i["kind"], i["path"], i["keep"] or "", i["size"]) for i in good], ["Group", "Phone file", "Copy that stays", "Bytes"])
+    print(f"Identical to the backup: {len(good):,} of {len(c):,}. Only these can be deleted.")
+    group(good, lambda i: i["kind"])
+    print(f"  Total {len(good):,} files, {sum(i['size'] for i in good) / GB:.2f} GB")
 
 
 def table(rows):
@@ -189,13 +208,18 @@ def cmd_scan(a, P):
     # Batches of 100: one long command line silently drops files on phones with many of them.
     raw = adb("exec-out", f"cd {SD} && find . -type f -print0 2>/dev/null | xargs -0 -n 100 stat -c '%s|%Y|%n' 2>/dev/null",
               stderr=subprocess.DEVNULL).stdout.decode("utf-8", "surrogateescape").replace("\r\n", "\n")
-    files, used, odd = [], set(), 0
+    # A file that `tidy` moved on the phone keeps its place in the backup, so it is not copied twice.
+    before = {(f["path"], f["size"]): f["local"] for f in (json.loads(P.list.read_text(encoding="utf-8")) if P.list.exists() else [])}
+    files, used, odd = [], {v.lower() for v in before.values()}, 0
     for line in raw.split("\n"):
         m = re.match(r"(\d+)\|(-?\d+)\|\./(.+)$", line)
         if not m:
             odd += bool(line.strip())
             continue
         rel = m[3]
+        if (rel, int(m[1])) in before:
+            files.append({"path": rel, "local": before[rel, int(m[1])], "size": int(m[1]), "time": int(m[2])})
+            continue
         parts = [safe(x) for x in rel.split("/")]
         local, n = "\\".join(parts), 2
         while local.lower() in used:
@@ -395,29 +419,117 @@ def cmd_candidates(a, P):
                 else "installers" if low.startswith("download/") and low.endswith((".apk", ".apks", ".xapk")) else None)
         if kind and f["size"]:
             c.append({**f, "kind": kind, "keep": None})
+    st = P.dest / "Gallery" / "state.json"
+    if st.exists():        # photos the person removed in the gallery's Duplicates view
+        with open(P.rep / "organized-index.csv", encoding="utf-8-sig", newline="") as f:
+            source = {row[0]: row[1].replace("/", "\\") for row in list(csv.reader(f))[1:]}
+        gone = {source.get(rel) for rel in json.loads(st.read_text(encoding="utf-8"))["removed"].values()}
+        c += [{**f, "kind": "removed", "keep": None} for f in files if f["local"] in gone]
     c += [{**d, "kind": "whatsapp"} for d in dups if d["size"] >= MB and "whatsapp" in d["path"].lower()]
-    print(f"Comparing {len(c):,} files on the phone with the backup, by content...")
-    with ThreadPoolExecutor(4) as ex:
-        for i, h in zip(c, ex.map(lambda i: sha(P.orig / i["local"]) if size_of(P.orig / i["local"]) == i["size"] else None, c)):
-            i["sha"] = h
-    ph = phone_hashes(sorted({i["path"] for i in c} | {i["keep"] for i in c if i["keep"]}))
-    good = [i for i in c if i["sha"] and ph.get(i["path"]) == i["sha"] and (not i["keep"] or ph.get(i["keep"]) == i["sha"])]
-    save(P.cand, good)
-    write_csv(P.rep / "cleanup-candidates.csv", [(i["kind"], i["path"], i["keep"] or "", i["size"]) for i in good], ["Group", "Phone file", "Copy that stays", "Bytes"])
-    print(f"Identical to the backup: {len(good):,} of {len(c):,}. Only these can be deleted.")
-    group(good, lambda i: i["kind"])
+    verified(P, c)
     print("\nLarger things to decide on together:")
     big = [f for f in files if os.path.splitext(f["path"])[1].lower() in VID and f["size"] >= 200 * MB]
     calls = [f for f in files if (sort_place(f["local"], os.path.splitext(f["local"])[1].lower(), when(f["path"], f["time"]))[0] or "").startswith("Call recordings")]
     table([("videos of 200 MB or more", len(big), sum(f["size"] for f in big)), ("call recordings", len(calls), sum(f["size"] for f in calls))])
 
 
+def cmd_clear(a, P):
+    """Lists older media that could leave the phone. Documents, WhatsApp and anything unrecognised always stay."""
+    connect(a.serial)
+    day, rec = dt.datetime.fromisoformat(a.before), dt.datetime.fromisoformat(a.recordings_before or a.before)
+    c = []
+    for f in load(P.list, "scan"):
+        low, ext = f["path"].lower(), os.path.splitext(f["path"])[1].lower()
+        if not f["size"] or re.search(r"(^|/)\.", low) or low.startswith("android/"):
+            continue
+        d, v, i, kind = when(f["path"].split("/")[-1], f["time"]), ext in VID, ext in IMG, None
+        if any(low.startswith(x.lower().strip("/") + "/") for x in a.folder):
+            kind = "folder"
+        elif (sort_place(f["local"], ext, d)[0] or "").startswith("Call recordings"):
+            kind = "recordings" if d < rec else None
+        elif d >= day or not (v or i):
+            continue
+        elif re.match(r"dcim/(camera|\d{3}[a-z_]+)/", low):
+            kind = "videos" if v else "photos"
+        elif "screenshot" in low:
+            kind = "screenshots"
+        elif low.startswith(("pictures/instagram/", "movies/instagram/")):
+            kind = "instagram"
+        if kind:
+            c.append({**f, "kind": kind, "keep": None})
+    verified(P, c)
+
+
+def cmd_tidy(a, P):
+    """Sorts camera media and call recordings into dated folders on the phone. Moves only; --undo puts everything back."""
+    log = P.rep / "phone-moves.json"
+    files = load(P.list, "scan")
+    done = json.loads(log.read_text(encoding="utf-8")) if log.exists() else []
+    if a.undo:
+        moves = [{"from": m["to"], "to": m["from"]} for m in reversed(done)]
+    else:
+        day, rec = dt.datetime.fromisoformat(a.before), dt.datetime.fromisoformat(a.recordings_before or a.before)
+        extra, g = set(), P.dest / "Gallery"
+        if (g / "similar.json").exists():
+            with open(P.rep / "organized-index.csv", encoding="utf-8-sig", newline="") as f:
+                source = {row[0]: row[1].replace("/", "\\") for row in list(csv.reader(f))[1:]}
+            shown = {m["id"]: source.get(m["p"]) for m in json.loads((g / "media.json").read_text(encoding="utf-8")) if m["g"] == "camera"}
+            for s in json.loads((g / "similar.json").read_text(encoding="utf-8")):
+                if s["ids"][0] in shown:
+                    extra |= {shown[i] for i in s["ids"][1:] if shown.get(i)}
+        taken, moves = {f["path"].lower() for f in files}, []
+        for f in files:
+            name, low = f["path"].split("/")[-1], f["path"].lower()
+            ext, d, to = os.path.splitext(name)[1].lower(), when(name, f["time"]), None
+            if re.match(r"(sdcardbackup/)?dcim/(camera|\d{3}[a-z_]+)/[^/]+$", low) and ext in IMG | VID:
+                if f["local"] in extra:
+                    to = "DCIM/Duplicates to check"
+                elif ext in VID and f["size"] >= 200 * MB:
+                    to = "DCIM/Big videos"
+                elif d < day:
+                    to = f"DCIM/{'Videos' if ext in VID else 'Photos'} {d:%Y}"
+            elif re.match(r"recordings/call/[^/]+$", low) and d < rec:
+                to = f"Recordings/Calls {d:%Y-%m}"
+            if to:
+                (stem, e), new, n = os.path.splitext(name), f"{to}/{name}", 2
+                while new.lower() in taken:
+                    new = f"{to}/{stem} ({n}){e}"
+                    n += 1
+                taken.add(new.lower())
+                moves.append({"from": f["path"], "to": new, "size": f["size"]})
+    size = {f["path"]: f["size"] for f in files}
+    group([{"size": size.get(m["from"], 0), "to": m["to"]} for m in moves], lambda m: os.path.dirname(m["to"]), 40)
+    if not a.apply:
+        print(f"Plan only: {len(moves):,} files would move. Add --apply to do it.")
+        return
+    connect(a.serial)
+    save(P.rep / "phone-moves-plan.json", moves)
+    ok, where = [], {f["path"]: f for f in files}
+    for i in range(0, len(moves), 200):
+        if not wait_phone():
+            break
+        part = moves[i:i + 200]
+        lines = [f"mkdir -p {q(d)}" for d in sorted({os.path.dirname(m["to"]) for m in part})]
+        lines += [f"[ -e {q(m['from'])} ] && [ ! -e {q(m['to'])} ] && mv {q(m['from'])} {q(m['to'])} && echo MOVED {n}" for n, m in enumerate(part)]
+        # Ask again what is really there, in case the cable dropped mid-way.
+        script("\n".join(lines) + "\n")
+        wait_phone()
+        for line in script("\n".join(f"[ -e {q(m['to'])} ] && [ ! -e {q(m['from'])} ] && echo THERE {n}" for n, m in enumerate(part)) + "\n"):
+            if x := re.match(r"THERE (\d+)$", line):
+                m = part[int(x[1])]
+                ok.append(m)
+                if m["from"] in where:
+                    where[m["from"]]["path"] = m["to"]
+        back = {m["to"] for m in ok}
+        save(log, [m for m in done if m["from"] not in back] if a.undo else done + ok)
+        save(P.list, files)
+    print(f"Moved {len(ok):,} of {len(moves):,} files on the phone.")
+
+
 def cmd_delete(a, P):
     connect(a.serial)
     kinds = a.groups.split(",")
     c = [i for i in load(P.cand, "candidates") if i["kind"] in kinds]
-    if set(kinds) - {"trash", "installers", "whatsapp"}:
-        sys.exit("Groups are: trash, installers, whatsapp")
     if len(c) != a.expect:
         sys.exit(f"Stopped: the person approved {a.expect} files but the list has {len(c)}. Show them the new list and ask again.")
     going = {i["path"] for i in c}
@@ -464,9 +576,10 @@ def cmd_gallery(a, P):
     if not P.org.exists():
         sys.exit("Run organize first.")
     g.mkdir(exist_ok=True)
-    for n in ("build_index.py", "server.py", "index.html"):
+    for n in ("build_index.py", "similar.py", "server.py", "index.html"):
         shutil.copyfile(here / n, g / n)
     subprocess.run([sys.executable, str(g / "build_index.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+    subprocess.run([sys.executable, str(g / "similar.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     if a.no_shortcut:
         return
     exe = Path(sys.executable).with_name("pythonw.exe")
@@ -481,7 +594,7 @@ def main():
     s = p.add_subparsers(dest="cmd", required=True)
     for name, text in (("check", "tools, drives and phone"), ("scan", "list every file on the phone"), ("copy", "copy, resume and verify"),
                        ("verify", "check the copy again"), ("progress", "live progress bar"), ("organize", "sort the copy and find duplicates"),
-                       ("candidates", "find what is safe to delete from the phone"), ("delete", "delete approved groups from the phone"),
+                       ("candidates", "find what is safe to delete from the phone"), ("clear", "find older media that could leave the phone"), ("tidy", "sort the phone itself into dated folders"), ("delete", "delete approved groups from the phone"),
                        ("apps", "list apps by size and last use"), ("uninstall", "remove the named apps"), ("gallery", "build the photo gallery")):
         c = s.add_parser(name, help=text)
         c.add_argument("--serial")
@@ -491,8 +604,17 @@ def main():
             c.add_argument("--app-data", action="store_true")
         if name == "progress":
             c.add_argument("--once", action="store_true")
+        if name == "clear":
+            c.add_argument("--before", required=True, help="YYYY-MM-DD: older camera media, screenshots and Instagram saves")
+            c.add_argument("--recordings-before", help="YYYY-MM-DD for call recordings; the same date if left out")
+            c.add_argument("--folder", action="append", default=[], help="a whole phone folder to include; repeatable")
+        if name == "tidy":
+            c.add_argument("--before", default=f"{dt.date.today() - dt.timedelta(days=90)}", help="YYYY-MM-DD: newer media stays in Camera")
+            c.add_argument("--recordings-before", help="YYYY-MM-DD for call recordings")
+            c.add_argument("--apply", action="store_true")
+            c.add_argument("--undo", action="store_true")
         if name == "delete":
-            c.add_argument("--groups", required=True, help="comma separated: trash,installers,whatsapp")
+            c.add_argument("--groups", required=True, help="comma separated, as named by candidates or clear")
             c.add_argument("--expect", type=int, required=True, help="the number of files the person approved")
         if name == "uninstall":
             c.add_argument("packages", nargs="+")

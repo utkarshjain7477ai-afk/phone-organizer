@@ -90,6 +90,24 @@ nav button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); fon
 #note { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; max-width: 34ch; }
 #note button { margin-top: 14px; background: var(--ink); color: var(--ink-solid); font-weight: 600; padding: 9px 16px; border-radius: 6px; }
 [hidden] { display: none !important; }
+#dups { max-width: 1180px; padding: 22px 0 120px; }
+#dups h2 { font: 600 clamp(34px, 4.4vw, 60px)/1 var(--display); font-variation-settings: "wdth" 75; letter-spacing: -.015em; margin: 34px 0 10px; }
+#dups h2:first-child { margin-top: 0; }
+#dups p { color: var(--ink-soft); max-width: 66ch; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 16px 0 8px; }
+.act { background: var(--ink); color: var(--ink-solid); font-weight: 600; padding: 8px 14px; border-radius: 6px; }
+.act:disabled { opacity: .45; cursor: default; }
+.plain { padding: 8px 4px; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; }
+.set { padding: 20px 0; border-top: 1px solid oklch(from var(--tone) .45 .03 h); transition: opacity .3s, transform .4s var(--out); }
+.set:first-child { border-top: 0; }
+.set.gone { opacity: 0; transform: translateX(-40px); }
+.set .pics { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+.pic { width: min(230px, 44%); text-align: left; padding: 0; }
+.pic img { width: 100%; height: 210px; object-fit: contain; object-position: left bottom; display: block; transition: opacity .2s; }
+.pic[aria-pressed=true] img { opacity: .42; }
+.pic b { display: block; margin-top: 7px; } .pic small { font-size: 13.5px; color: var(--ink-soft); overflow-wrap: anywhere; }
+#toast { position: fixed; left: 50%; bottom: 26px; z-index: 9; transform: translate(-50%, 90px); background: var(--ink); color: var(--ink-solid); padding: 11px 18px; border-radius: 6px; display: flex; gap: 16px; transition: transform .35s var(--out); }
+#toast.on { transform: translate(-50%, 0); } #toast button { font-weight: 600; text-decoration: underline; }
 #empty { position: absolute; inset: 40% 0 auto; text-align: center; }
 
 @media (max-width: 760px) {
@@ -115,7 +133,8 @@ nav button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); fon
 </header>
 <div id="rail" role="slider" tabindex="0" aria-label="Jump to month" aria-orientation="vertical"></div>
 <div id="tip"></div>
-<main id="scroll"><div id="canvas"></div><p id="empty" hidden></p></main>
+<main id="scroll"><div id="canvas"></div><div id="dups" hidden></div><p id="empty" hidden></p></main>
+<div id="toast" role="status"><span></span><button>Undo</button></div>
 <section id="view" role="dialog" aria-modal="true" aria-label="Photo viewer">
   <div id="shade"></div><div id="stage"></div>
   <button class="step" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></svg></button>
@@ -129,7 +148,7 @@ const $ = id => document.getElementById(id), root = document.documentElement;
 const scroll = $('scroll'), canvas = $('canvas'), rail = $('rail'), tip = $('tip'), view = $('view'), stage = $('stage');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const EASE = 'cubic-bezier(.16,1,.3,1)', GAP = 6;
-const TABS = [['camera', 'Camera'], ['videos', 'Videos'], ['instagram', 'Instagram'], ['whatsapp', 'WhatsApp'], ['screenshots', 'Screenshots'], ['albums', 'Albums and scans']];
+const TABS = [['camera', 'Camera'], ['videos', 'Videos'], ['instagram', 'Instagram'], ['whatsapp', 'WhatsApp'], ['screenshots', 'Screenshots'], ['albums', 'Albums and scans'], ['duplicates', 'Duplicates']];
 const monthName = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
 const fullDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 const rgb = c => `rgb(${c.join(',')})`;
@@ -209,6 +228,8 @@ function tones(ms) {
 function choose(t) {
   tab = t; localStorage.tab = t;
   for (const b of $('tabs').children) b.setAttribute('aria-pressed', b.dataset.t === t);
+  const dup = t === 'duplicates'; $('dups').hidden = !dup; canvas.hidden = dup; rail.hidden = dup; $('play').hidden = dup; $('size').parentElement.hidden = dup;
+  if (dup) { list = []; months = []; rows = []; for (const e of live.values()) e.remove(); live.clear(); now = -1; $('empty').hidden = true; scroll.scrollTop = 0; root.style.setProperty('--tone', 'rgb(84, 108, 128)'); return drawDups(); }
   list = all.filter(i => t === 'videos' ? i.v && i.g === 'camera' : i.g === t);
   const by = new Map();
   for (const it of list) { const k = it.t.slice(0, 7); if (!by.has(k)) by.set(k, []); by.get(k).push(it); }
@@ -241,6 +262,49 @@ rail.onpointermove = e => { showTip(e); if (drag) jump(railAt(e)); };
 rail.onpointerup = rail.onpointercancel = () => { drag = false; };
 rail.onpointerleave = () => { if (!drag) tip.classList.remove('on'); };
 rail.onkeydown = e => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, PageDown: 12, PageUp: -12 }[e.key]; if (d) { e.preventDefault(); jump(now + d); } else if (e.key === 'Home') { e.preventDefault(); jump(0); } else if (e.key === 'End') { e.preventDefault(); jump(months.length - 1); } };
+
+/* ---------- duplicates: choose what to remove; files move to the Removed folder and can come back ---------- */
+let groups = [], state = { removed: {}, kept: [] }, shown = 0, toastTimer;
+const post = (path, ids) => fetch(path, { method: 'POST', headers: { 'X-Gallery': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) }).then(r => r.ok ? r.json() : Promise.reject());
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const byId = new Map();
+function toast(text, undo) { const t = $('toast'); t.firstChild.textContent = text; t.lastChild.hidden = !undo; t.lastChild.onclick = undo; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 7000); }
+function openGroups() { const kept = new Set(state.kept); return groups.map(g => ({ ...g, ids: g.ids.filter(i => byId.has(i) && !state.removed[i]) })).filter(g => g.ids.length > 1 && !kept.has(g.ids.join(' '))); }
+async function setRemoved(ids, back) {
+  try {
+    const done = (await post(back ? '/restore' : '/remove', ids)).ids; state = await (await fetch('/state.json')).json();
+    all = [...byId.values()].filter(i => !state.removed[i.id]);
+    const miss = ids.length - done.length;
+    if (back) { toast(plural(done.length, 'photo') + ' put back.'); if (tab === 'duplicates') drawDups(); }
+    else toast(plural(done.length, 'photo') + ' moved to the Removed folder.' + (miss ? ` ${miss} could not be moved.` : ''), done.length ? () => setRemoved(done, true) : null);
+    return done;
+  } catch { toast('That did not work. Open the gallery from the Desktop shortcut again, then retry.'); return []; }
+}
+function drawSet(g) {
+  const s = el('section', 'set'), pics = el('div', 'pics'), row = el('div', 'head'), go = el('button', 'act'), keep = el('button', 'plain', 'Keep all'), pick = new Set(g.ids.slice(1));
+  const paint = () => { for (const p of pics.children) { const x = pick.has(p.dataset.id); p.setAttribute('aria-pressed', x); p.querySelector('b').textContent = x ? 'Remove' : 'Keep'; } go.textContent = 'Remove ' + plural(pick.size, 'photo'); go.disabled = !pick.size || pick.size === g.ids.length; };
+  for (const id of g.ids) {
+    const it = byId.get(id), p = el('button', 'pic'), im = new Image(); p.dataset.id = id; im.loading = 'lazy'; im.alt = ''; im.src = '/t/' + id;
+    p.append(im, el('b'), el('small', '', `${it.w} x ${it.h}, ${it.p.split('\\')[0]}${it.a ? ', ' + it.a : ''}, ${fullDate.format(it.d)}`));
+    p.onclick = () => { pick.has(id) ? pick.delete(id) : pick.add(id); paint(); }; pics.append(p);
+  }
+  const leave = () => { s.classList.add('gone'); setTimeout(() => { s.remove(); count(); }, calm.matches ? 0 : 320); };
+  go.onclick = async () => { go.disabled = true; if ((await setRemoved([...pick], false)).length) leave(); else paint(); };
+  keep.onclick = () => post('/keep', g.ids).then(() => { state.kept.push(g.ids.join(' ')); leave(); }, () => toast('That did not save. Try again.'));
+  row.append(go, keep); s.append(pics, row); paint(); return s;
+}
+function count() { const n = openGroups().length; const c = $('dupcount'); if (c) c.textContent = n ? plural(n, 'set') + ' to look at.' : 'Nothing left to look at.'; }
+function drawDups() {
+  const box = $('dups'), open = openGroups(), gone = Object.keys(state.removed); box.replaceChildren(el('h2', '', 'Duplicates'));
+  const c = el('p'); c.id = 'dupcount'; box.append(c, el('p', '', 'Click a photo to switch between keep and remove. Removed photos go to the Removed folder on this PC, so you can put them back.'));
+  if (gone.length) { const h = el('div', 'head'), b = el('button', 'plain', `Put back all ${plural(gone.length, 'removed photo')}`); b.onclick = () => setRemoved(gone, true); h.append(b); box.append(h); }
+  for (const [k, title, text] of [['shots', 'Near-identical shots', 'Taken within seconds of each other. The sharpest one is marked to keep.'], ['same', 'Same picture, saved again', 'Often a smaller copy from WhatsApp. The largest one is marked to keep. Check documents closely, because two forms can look alike.']]) {
+    const g = open.filter(x => x.kind === k); if (!g.length) continue; box.append(el('h2', '', title), el('p', '', text));
+    const hold = el('div'), more = el('button', 'act', 'Show more'); let at = 0; const next = () => { hold.append(...g.slice(at, at += 40).map(drawSet)); more.hidden = at >= g.length; }; more.onclick = next; next(); box.append(hold, more);
+  }
+  count();
+}
 
 /* ---------- viewer: the photo grows out of its place in the grid and returns to it ---------- */
 let cur = null, frame = null, playing = false, timer = 0, quiet = 0, order = [], back = null, closeTimer = 0;
@@ -326,8 +390,10 @@ addEventListener('keydown', e => {
 $('size').value = rowH; $('size').oninput = e => { rowH = +e.target.value; localStorage.rowH = rowH; relayout(true); };
 let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { relayout(false); declutter(); if (cur) Object.assign(frame.style, px(fit(cur))); }, 80); });
 
-fetch('/media.json').then(r => r.json()).then(d => {
+Promise.all(['media', 'similar', 'state'].map(n => fetch(`/${n}.json`).then(r => r.json()))).then(([d, sim, st]) => {
+  groups = sim; state = st;
   all = d.map(i => ({ ...i, d: new Date(i.t), r: Math.max(.45, Math.min(2.6, i.w / i.h)) }));
+  for (const i of all) byId.set(i.id, i); all = all.filter(i => !state.removed[i.id]);
   for (const [t, label] of TABS) { const b = document.createElement('button'); b.dataset.t = t; b.textContent = label; b.onclick = () => choose(t); $('tabs').append(b); }
   choose(TABS.some(t => t[0] === localStorage.tab) ? localStorage.tab : 'camera');
   setTimeout(() => document.body.classList.remove('enter'), 2200);
