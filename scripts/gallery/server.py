@@ -1,0 +1,110 @@
+"""Serves the gallery to this computer only (127.0.0.1). Files are looked up by id, never by path."""
+import json, mimetypes, os, re, socket, sys, threading, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent / "Organized"
+PORT = 8717
+URL = f"http://localhost:{PORT}/"
+ITEMS = {m["id"]: m["p"] for m in json.loads((HERE / "media.json").read_text(encoding="utf-8"))}
+mimetypes.add_type("image/webp", ".webp")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def local(self):
+        return self.headers.get("Host", "") in (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
+
+    def empty(self, code):
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def send_path(self, path, cache):
+        try:
+            size = path.stat().st_size
+            fh = open(path, "rb")
+        except OSError:
+            return self.empty(404)
+        with fh:
+            start, end, code = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+            if m and (m[1] or m[2]):
+                if m[1]:
+                    start, end = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1)
+                else:
+                    start = max(0, size - int(m[2]))
+                if start > end:
+                    return self.empty(416)
+                code = 206
+            self.send_response(code)
+            self.send_header("Content-Type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "private, max-age=604800" if cache else "no-cache")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            fh.seek(start)
+            left = end - start + 1
+            try:
+                while left > 0:
+                    b = fh.read(min(262144, left))
+                    if not b:
+                        break
+                    self.wfile.write(b)
+                    left -= len(b)
+            except OSError:
+                self.close_connection = True
+
+    def do_GET(self):
+        if not self.local():
+            return self.empty(403)
+        p = self.path.split("?")[0]
+        if p == "/":
+            return self.send_path(HERE / "index.html", False)
+        if p == "/media.json":
+            return self.send_path(HERE / "media.json", False)
+        m = re.fullmatch(r"/([tm])/([0-9a-f]{14})", p)
+        if not m or m[2] not in ITEMS:
+            return self.empty(404)
+        converted = HERE / "converted" / f"{m[2]}.jpg"
+        path = HERE / "thumbs" / f"{m[2]}.webp" if m[1] == "t" else converted if converted.exists() else ROOT / ITEMS[m[2]]
+        self.send_path(path, True)
+
+    do_HEAD = do_GET
+
+    def do_POST(self):
+        # The custom header stops other websites from triggering this.
+        m = re.fullmatch(r"/open/([0-9a-f]{14})", self.path)
+        if not self.local() or self.headers.get("X-Gallery") != "1" or not m or m[1] not in ITEMS:
+            return self.empty(403)
+        os.startfile(ROOT / ITEMS[m[1]])
+        self.empty(204)
+
+
+def running():
+    with socket.socket() as s:
+        s.settimeout(0.4)
+        return s.connect_ex(("127.0.0.1", PORT)) == 0
+
+
+if __name__ == "__main__":
+    show = "--no-browser" not in sys.argv
+    if running():
+        if show:
+            webbrowser.open(URL)
+        sys.exit()
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv.daemon_threads = True
+    if show:
+        threading.Timer(0.3, webbrowser.open, [URL]).start()
+    srv.serve_forever()
