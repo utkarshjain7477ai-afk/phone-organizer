@@ -1,9 +1,9 @@
 ---
-name: phone-to-pc
+name: phone-organizer
 description: Back up an Android phone to a Windows PC over USB, verify the copy, sort photos and files, free up phone space safely, review unused apps, and build a private animated photo gallery. Use when someone wants to copy, back up, organize or clean up their phone.
 ---
 
-# Phone to PC
+# Phone organizer
 
 Take the person from "phone plugged in" to "backed up, sorted, cleaned up, browsable" with as few questions as possible. They are probably not technical: use plain words, say what is happening, and give real numbers.
 

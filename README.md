@@ -1,4 +1,4 @@
-# Phone to PC
+# Phone organizer
 
 Claude backs up your Android phone to your Windows PC, checks every file, sorts your photos by month, helps you free up space, and builds a private photo gallery you can flick through.
 
@@ -13,10 +13,10 @@ Claude backs up your Android phone to your Windows PC, checks every file, sorts 
 In the Claude desktop app, open the **Code** tab and paste this:
 
 ```text
-Download https://github.com/utkarshjain7477ai-afk/phone-to-pc to my PC, read its SKILL.md, and start.
+Download https://github.com/utkarshjain7477ai-afk/phone-organizer to my PC, read its SKILL.md, and start.
 ```
 
-Or do it by hand: choose **Code**, then **Download ZIP** on this page, extract it, open the `phone-to-pc` folder in the Code tab and type **start**.
+Or do it by hand: choose **Code**, then **Download ZIP** on this page, extract it, open the extracted folder in the Code tab and type **start**.
 
 Claude checks what is missing, asks before installing anything, and shows you how to connect the phone. After that it mostly runs by itself. A phone with 70 GB on it can take about an hour.
 
