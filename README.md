@@ -24,6 +24,7 @@ Claude checks what is missing, asks before installing anything, and shows you ho
 
 - **Nothing is deleted without your yes.** Claude shows you the list first, and each file is compared with the backup again before it goes.
 - **Grouping photos by person is optional.** It runs only on your PC, and you can delete the faces and names at any time.
+- **Sorting photos by subject is optional.** It groups them into food, animals, places, receipts and more, and spreads each group out to flick through. It needs a 155 MB download, runs only on your PC, and gets some photos wrong. You can move those yourself.
 - **Your photos stay on your PC.** The gallery opens only on that computer. Claude does see folder names, some file names and app names while it works.
 - **Some things are not copied:** contacts, SMS, call logs, Secure Folder and data that apps keep private. WhatsApp photos and videos are copied, but this is not a chat backup you can restore.
 - **Keep a second backup** of anything you could not bear to lose.

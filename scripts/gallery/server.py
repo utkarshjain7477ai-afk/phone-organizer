@@ -70,6 +70,35 @@ def edit_people(d):
         return s
 
 
+SUBJECTS, MOVED = HERE / "subjects.json", HERE / "subjects-moved.json"
+
+
+def read(path, other):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return other
+
+
+def subjects():
+    """What each photo shows, with the person's own corrections on top."""
+    s = read(SUBJECTS, {"kinds": [], "of": {}})
+    s["of"].update(read(MOVED, {}))
+    return s
+
+
+def sort_photo(d):
+    with LOCK:
+        if d.get("id") not in ITEMS or d.get("to") not in [k for k, _ in subjects()["kinds"]]:
+            return None
+        m = read(MOVED, {})
+        m[d["id"]] = d["to"]
+        tmp = MOVED.with_suffix(".tmp")
+        tmp.write_text(json.dumps(m), encoding="utf-8")
+        os.replace(tmp, MOVED)
+        return {"ok": True}
+
+
 def move(ids, back):
     """Moves photos between Organized and Removed. Nothing is ever deleted here."""
     done = []
@@ -164,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(state() if p == "/state.json" else [])
         if p == "/people.json":
             return self.reply(people())
+        if p == "/subjects.json":
+            return self.reply(subjects())
         if m := re.fullmatch(r"/f/([0-9a-f]{14}\d{2,3})", p):
             return self.send_path(HERE / "people" / "faces" / f"{m[1]}.webp", True)
         m = re.fullmatch(r"/([tm])/([0-9a-f]{14})", p)
@@ -195,6 +226,12 @@ class Handler(BaseHTTPRequestHandler):
         if m and m[1] in ITEMS:
             os.startfile(ROOT / ITEMS[m[1]])
             return self.empty(204)
+        if self.path == "/subject":
+            try:
+                s = sort_photo(json.loads(raw))
+            except (ValueError, AttributeError, TypeError):
+                s = None
+            return self.reply(s) if s else self.empty(400)
         if self.path == "/people":
             try:
                 s = edit_people(json.loads(raw))

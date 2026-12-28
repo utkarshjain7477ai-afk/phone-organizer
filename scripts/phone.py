@@ -582,7 +582,7 @@ def cmd_gallery(a, P):
     if not P.org.exists():
         sys.exit("Run organize first.")
     g.mkdir(exist_ok=True)
-    for n in ("build_index.py", "similar.py", "people.py", "server.py", "index.html"):
+    for n in ("build_index.py", "similar.py", "people.py", "subjects.py", "clip_words.py", "server.py", "index.html"):
         shutil.copyfile(here / n, g / n)
     subprocess.run([sys.executable, str(g / "build_index.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     subprocess.run([sys.executable, str(g / "similar.py")], check=True, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
